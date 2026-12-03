@@ -199,9 +199,13 @@ def main() -> None:
     df.to_csv(PROCESSED_DIR / "game_features.csv", index=False)
     all_feats = list(dict.fromkeys(EXTENDED_FEATURES + FULL_FEATURES))
     print(f"Built {len(df):,} games x {len(all_feats)} candidate model features")
-    print(df[all_feats + ["home_win"]].describe().T[["mean", "std", "min", "max"]].round(3))
-    print("\nCorrelation with home_win:")
-    print(df[all_feats].corrwith(df["home_win"]).sort_values(ascending=False).round(3))
+    # Diagnostics use the training seasons only, so held-out results stay unseen
+    from train import TRAIN_SEASONS  # imported here: train.py imports this module
+    tr = df[df.season.isin(TRAIN_SEASONS)]
+    print(f"\nTraining seasons {', '.join(TRAIN_SEASONS)}:")
+    print(tr[all_feats + ["home_win"]].describe().T[["mean", "std", "min", "max"]].round(3))
+    print("\nCorrelation with home_win (training seasons):")
+    print(tr[all_feats].corrwith(tr["home_win"]).sort_values(ascending=False).round(3))
 
 
 if __name__ == "__main__":

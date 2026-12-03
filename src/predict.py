@@ -1,7 +1,8 @@
 """Step 5 - Inference: predict any home/away matchup and explain the prediction.
 
 Usage:  python src/predict.py BOS NYK [--date 2026-12-03] [--model logreg_full]
-        (default model = the one train.py selected on the validation season)
+        (default model = the one train.py selected on the validation season;
+         --date must come after the training seasons, i.e. from 2025-26 on)
 """
 import argparse
 from functools import lru_cache
@@ -12,7 +13,7 @@ import pandas as pd
 
 from data_prep import PROCESSED_DIR
 from features import MAX_REST, matchup_row, team_snapshot
-from train import MODELS_DIR, load_summary
+from train import FIT_SEASONS, MODELS_DIR, load_summary
 
 # Plain-English names for model inputs (used by the explanation and the app)
 FEATURE_LABELS = {
@@ -69,6 +70,11 @@ def predict_matchup(home: str, away: str, game_date=None, rest_days=None,
     """Win probabilities for `home` hosting `away` on `game_date` (default: day after the data ends)."""
     tg = load_team_games() if tg is None else tg
     game_date = pd.Timestamp(game_date) if game_date else tg.game_date.max() + pd.Timedelta(days=1)
+    trained_through = tg.loc[tg.season.isin(FIT_SEASONS), "game_date"].max()
+    if game_date <= trained_through:
+        # The saved models were trained on these games, so a "prediction" would be peeking
+        raise ValueError(f"date must be after {trained_through.date()}: the models were "
+                         f"trained on every game through that date")
     snap = team_snapshot(tg, game_date)
     if rest_days:
         snap = with_rest(snap, rest_days)
@@ -102,7 +108,10 @@ def main() -> None:
     ap.add_argument("--date"); ap.add_argument("--model", default=None)
     a = ap.parse_args()
     model = a.model or selected_model()
-    r = predict_matchup(a.home.upper(), a.away.upper(), a.date, model_name=model)
+    try:
+        r = predict_matchup(a.home.upper(), a.away.upper(), a.date, model_name=model)
+    except ValueError as e:
+        ap.error(str(e))
     print(f"{r['away']} @ {r['home']} on {r['date']}  ({model})")
     print(f"  P({r['home']} wins) = {r['p_home']:.1%}")
     print(f"  P({r['away']} wins) = {r['p_away']:.1%}")

@@ -3,8 +3,8 @@
 1. Test season 2025-26 (never used for training or model selection): every
    model vs. two baselines (always pick the home team, Elo rating alone).
 2. Bootstrap 95% confidence intervals for the test metrics.
-3. Walk-forward evaluation: for each season from 2023-24 on, train on all
-   earlier seasons and test on that season.
+3. Walk-forward evaluation: for each season from 2024-25 on, tune and train
+   on earlier seasons only, then test on that season.
 4. The current 2026-27 season so far as a "live" check.
 Outputs go to reports/ (CSV tables) and reports/figures/ (charts).
 """
@@ -21,7 +21,7 @@ from sklearn.metrics import accuracy_score, brier_score_loss, log_loss, roc_auc_
 from data_prep import ROOT
 from features import ELO_HOME, elo_win_prob
 from train import (FEATURE_SETS, FIT_SEASONS, GRIDS, MODELS_DIR, TEST_SEASON, load_features,
-                   load_summary, make_model)
+                   load_summary, make_model, tune)
 
 REPORTS = ROOT / "reports"
 FIGS = REPORTS / "figures"
@@ -65,19 +65,29 @@ def bootstrap_ci(y, p, n=N_BOOT, seed=SEED) -> dict:
 
 
 def walk_forward(df: pd.DataFrame, summary: dict, names: list[str]) -> pd.DataFrame:
-    """Train on all seasons before S, test on S, for every S that has an earlier season."""
+    """Repeat the whole train/validate/test recipe once per season, using only the past.
+
+    For test season S: tune hyperparameters on the seasons before S (validating on
+    the last one), refit on all seasons before S, then score S. Each fold needs two
+    earlier seasons (one to train, one to validate), so the first fold tests 2024-25.
+    """
     rows = []
     seasons = [s for s in sorted(df.season.unique()) if s != LIVE_SEASON]
-    for i, season in enumerate(seasons[1:], start=1):
-        tr, te = df[df.season.isin(seasons[:i])], df[df.season == season]
-        for name, p in baselines(te, tr.home_win.mean()).items():
-            rows.append({"test_season": season, "train_seasons": i, "model": name, **metrics(te.home_win, p)})
+    for i, season in enumerate(seasons):
+        if i < 2:
+            continue
+        tune_tr, tune_va = df[df.season.isin(seasons[:i - 1])], df[df.season == seasons[i - 1]]
+        fit, te = df[df.season.isin(seasons[:i])], df[df.season == season]
+        row = {"test_season": season, "train_seasons": i}
+        for name, p in baselines(te, fit.home_win.mean()).items():
+            rows.append({**row, "model": name, **metrics(te.home_win, p)})
         for name in names:
             info = summary["models"][name]
             feats = FEATURE_SETS[info["feature_set"]]
-            m = make_model(info["kind"], **info["params"]).fit(tr[feats], tr.home_win)
+            *_, params = tune(info["kind"], feats, tune_tr, tune_va)
+            m = make_model(info["kind"], **params).fit(fit[feats], fit.home_win)
             p = m.predict_proba(te[feats])[:, 1]
-            rows.append({"test_season": season, "train_seasons": i, "model": name, **metrics(te.home_win, p)})
+            rows.append({**row, "model": name, "params": str(params), **metrics(te.home_win, p)})
     return pd.DataFrame(rows)
 
 
@@ -102,7 +112,7 @@ def main() -> None:
             rows.append({"season": season, "model": name, "games": len(part), **metrics(part.home_win, p)})
             preds[(season, name)] = p
     res = pd.DataFrame(rows)
-    res.to_csv(REPORTS / "metrics.csv", index=False)
+    res.to_csv(REPORTS / "metrics.csv", index=False, lineterminator="\n")
     print(f"Selected model: {best}   (home-win rate in training seasons: {home_rate:.3f})\n")
     print(res.round(4).to_string(index=False))
 
@@ -115,7 +125,7 @@ def main() -> None:
         p = preds[(TEST_SEASON, name)]
         ci_rows.append({"model": name, **metrics(y, p), **bootstrap_ci(y, p)})
     ci = pd.DataFrame(ci_rows).drop_duplicates("model")
-    ci.to_csv(REPORTS / "bootstrap_ci.csv", index=False)
+    ci.to_csv(REPORTS / "bootstrap_ci.csv", index=False, lineterminator="\n")
     print(f"\nBootstrap 95% CIs on {TEST_SEASON} ({N_BOOT} resamples):")
     for _, r in ci.iterrows():
         print(f"  {r.model:16s} acc {r.accuracy:.3f} [{r.acc_lo:.3f}, {r.acc_hi:.3f}]   "
@@ -132,9 +142,9 @@ def main() -> None:
           f"[{np.percentile(d, 2.5):+.4f}, {np.percentile(d, 97.5):+.4f}]  (negative = better)")
 
     # ---------- 3. Walk-forward ----------
-    wf = walk_forward(df, summary, ["logreg_extended", best])
-    wf.to_csv(REPORTS / "walk_forward.csv", index=False)
-    print("\nWalk-forward (train on all earlier seasons, test on the next):")
+    wf = walk_forward(df, summary, list(dict.fromkeys(["logreg_extended", best])))
+    wf.to_csv(REPORTS / "walk_forward.csv", index=False, lineterminator="\n")
+    print("\nWalk-forward (tune and train on earlier seasons only, test on the next):")
     print(wf.pivot(index="model", columns="test_season", values="log_loss").round(4))
     print(wf.pivot(index="model", columns="test_season", values="accuracy").round(3))
 
@@ -145,7 +155,7 @@ def main() -> None:
     test["correct"] = test.predicted_winner == test.actual_winner
     out_cols = ["game_date", "home_team", "away_team", "home_points", "away_points",
                 "p_home_win", "predicted_winner", "actual_winner", "correct"]
-    test[out_cols].to_csv(REPORTS / "test_predictions_2025_26.csv", index=False)
+    test[out_cols].to_csv(REPORTS / "test_predictions_2025_26.csv", index=False, lineterminator="\n")
 
     gp = test[["home_games_played", "away_games_played"]].min(axis=1)
     test["phase"] = pd.cut(gp, [-1, 9, 29, 59, 100], labels=["0-9", "10-29", "30-59", "60+"])
@@ -159,7 +169,7 @@ def main() -> None:
                      ("p_base", "baseline_log_loss")]:
         phase[out] = test.groupby("phase", observed=True).apply(
             lambda g, c=col: log_loss(g.home_win, g[c], labels=[0, 1]))
-    phase.to_csv(REPORTS / "accuracy_by_phase.csv")
+    phase.to_csv(REPORTS / "accuracy_by_phase.csv", lineterminator="\n")
     print("\nAccuracy by games already played (test season):\n", phase.round(3))
 
     conf = np.maximum(test.p_home_win, 1 - test.p_home_win)
@@ -170,7 +180,7 @@ def main() -> None:
     b = joblib.load(MODELS_DIR / f"{best}.joblib")
     if b["kind"] == "logreg":
         coefs = pd.Series(b["model"][-1].coef_[0], index=b["features"]).sort_values()
-        coefs.to_csv(REPORTS / "logreg_coefficients.csv")
+        coefs.to_csv(REPORTS / "logreg_coefficients.csv", lineterminator="\n")
         print(f"\n{best} standardized coefficients:\n", coefs.round(3))
 
     # ---------- Figure: 3 panels ----------

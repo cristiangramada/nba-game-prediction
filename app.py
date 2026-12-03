@@ -131,7 +131,7 @@ with tab_results:
     st.dataframe(met.round(4), width="stretch", hide_index=True)
     st.subheader("95% bootstrap confidence intervals (2025-26)")
     st.dataframe(pd.read_csv(REPORTS / "bootstrap_ci.csv").round(4), width="stretch", hide_index=True)
-    st.subheader("Walk-forward: train on all earlier seasons, test on the next")
+    st.subheader("Walk-forward: tune and train on earlier seasons only, test on the next")
     wf = pd.read_csv(REPORTS / "walk_forward.csv")
     st.dataframe(wf.pivot(index="model", columns="test_season", values="log_loss").round(4),
                  width="stretch")
