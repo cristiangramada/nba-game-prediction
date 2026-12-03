@@ -86,7 +86,7 @@ python -m pytest
    - *extended*: adds season win %, net rating, last-10 point differential, effective FG %, and back-to-back flags
    - *full*: the extended set, except that season win % and net rating are blended with last season's values (last season counts as 10 games and fades out). It also adds an Elo rating that carries over between seasons. Both changes fix the early-season "cold start", where every matchup used to look even.
 3. **Training:** a time-based split with no shuffling. Hyperparameters are tuned on 2022-23 and 2023-24 and checked against 2024-25. The models are then refit on 2022-23 through 2024-25 and tested on 2025-26. The 2026-27 games so far are an extra live check.
-4. **Evaluation:** accuracy, log loss, Brier score, and ROC AUC; 2,000-sample bootstrap confidence intervals; and walk-forward testing. Each walk-forward fold repeats the whole recipe using only earlier seasons: tune on the seasons before the test season, refit, then test. A fold needs one season to train and one to validate, so the folds test 2024-25 and 2025-26.
+4. **Evaluation:** accuracy, log loss, Brier score, and ROC AUC; 2,000-sample bootstrap confidence intervals; and walk-forward testing. Each walk-forward fold retunes the hyperparameters of the two compared models using only earlier seasons: tune on the seasons before the test season, refit, then test. A fold needs one season to train and one to validate, so the folds test 2024-25 and 2025-26.
 
 ## Limitations
 
