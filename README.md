@@ -20,18 +20,32 @@ The final model was chosen by log loss on the 2024-25 validation season, before 
 
 ## Requirements
 
-- Python 3.10 or newer (tested on 3.13)
+- Python 3.13 (tested). The pinned NumPy needs Python 3.12 or newer.
 - Packages, pinned in [`requirements.txt`](requirements.txt): pandas, numpy, scikit-learn, matplotlib, joblib, streamlit, altair, pytest
 
 ## How to run
 
-```bash
-# 1. Create a virtual environment and install dependencies
-python -m venv .venv
-.venv\Scripts\activate          # Windows
-# source .venv/bin/activate     # macOS / Linux
-pip install -r requirements.txt
+**1. Create a virtual environment and install the dependencies**
 
+Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+macOS / Linux:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+**2-5. Build, predict, run the app, and test** (same commands on every OS, with the environment active)
+
+```bash
 # 2. Build everything: data prep -> features -> training -> evaluation (~30 s)
 python run_pipeline.py
 #    or refresh the data from BoxScore Lab first:
@@ -72,10 +86,11 @@ python -m pytest
    - *extended*: adds season win %, net rating, last-10 point differential, effective FG %, and back-to-back flags
    - *full*: the extended set, except that season win % and net rating are blended with last season's values (last season counts as 10 games and fades out). It also adds an Elo rating that carries over between seasons. Both changes fix the early-season "cold start", where every matchup used to look even.
 3. **Training:** a time-based split with no shuffling. Hyperparameters are tuned on 2022-23 and 2023-24 and checked against 2024-25. The models are then refit on 2022-23 through 2024-25 and tested on 2025-26. The 2026-27 games so far are an extra live check.
-4. **Evaluation:** accuracy, log loss, Brier score, and ROC AUC; 2,000-sample bootstrap confidence intervals; and walk-forward testing (train on all earlier seasons, test on the next).
+4. **Evaluation:** accuracy, log loss, Brier score, and ROC AUC; 2,000-sample bootstrap confidence intervals; and walk-forward testing. Each walk-forward fold repeats the whole recipe using only earlier seasons: tune on the seasons before the test season, refit, then test. A fold needs one season to train and one to validate, so the folds test 2024-25 and 2025-26.
 
 ## Limitations
 
 - Team-level stats only: injuries, trades, and lineup changes are not modeled.
 - The Elo and last-season-blend settings are standard values chosen by hand, not tuned.
-- The 2024-25 walk-forward result is slightly optimistic, because that season was also used to pick hyperparameters.
+- The choice of model family and feature set was made on 2024-25, so the walk-forward folds compare those two chosen models rather than repeating that choice in every fold.
+- `predict.py --date` only accepts dates after the training seasons (2025-26 on), because the saved models have already seen earlier games.
