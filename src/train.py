@@ -54,6 +54,19 @@ def make_model(kind: str, **params):
     raise ValueError(f"unknown model kind: {kind}")
 
 
+def tune(kind: str, feats: list[str], tr: pd.DataFrame, va: pd.DataFrame):
+    """Grid search: fit every setting on `tr`, score on `va`.
+
+    Returns (log loss, accuracy, params) of the setting with the lowest validation log loss.
+    """
+    results = []
+    for params in GRIDS[kind]:
+        m = make_model(kind, **params).fit(tr[feats], tr.home_win)
+        p = m.predict_proba(va[feats])[:, 1]
+        results.append((log_loss(va.home_win, p), accuracy_score(va.home_win, p > 0.5), params))
+    return min(results, key=lambda r: r[0])
+
+
 def load_features() -> pd.DataFrame:
     return pd.read_csv(PROCESSED_DIR / "game_features.csv", parse_dates=["game_date"])
 
@@ -71,13 +84,8 @@ def main() -> None:
 
     models = {}
     for fs_name, feats in FEATURE_SETS.items():
-        for kind, grid in GRIDS.items():
-            results = []
-            for params in grid:
-                m = make_model(kind, **params).fit(tr[feats], tr.home_win)
-                p = m.predict_proba(va[feats])[:, 1]
-                results.append((log_loss(va.home_win, p), accuracy_score(va.home_win, p > 0.5), params))
-            best_ll, best_acc, best_params = min(results, key=lambda r: r[0])
+        for kind in GRIDS:
+            best_ll, best_acc, best_params = tune(kind, feats, tr, va)
             name = f"{kind}_{fs_name}"
             print(f"{name:16s} best {best_params}  val log loss={best_ll:.4f}  val acc={best_acc:.3f}")
             final = make_model(kind, **best_params).fit(fit[feats], fit.home_win)
